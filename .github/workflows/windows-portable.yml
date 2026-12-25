@@ -19,7 +19,14 @@ jobs:
       - run: npm run model:prepare
       - run: npm run fonts:prepare
       - run: npm run build
-      - run: cargo test --release --locked -p starwatch-engine net::tests
+      - run: cargo test --release --locked -p starwatch-engine --lib net::tests
+      - run: cargo build --release --locked -p starwatch-engine --example x_sync
+      - uses: actions/upload-artifact@v4
+        with:
+          name: X-sync-diagnostic
+          path: target/release/examples/x_sync.exe
+          if-no-files-found: error
+          retention-days: 3
       - run: node scripts/native.mjs build
       - uses: actions/upload-artifact@v4
         with:

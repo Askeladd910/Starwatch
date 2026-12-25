@@ -267,6 +267,7 @@ export class PublicXIndex {
       const ids = indexedIds(feed.data.toString('utf8'), account, now)
       if (!ids.length) throw Error('公开索引没有近 45 天可核对的原帖')
       const items: Story[] = []
+      let previewError = ''
       for (const [id, published] of ids) {
         const url = 'https://x.com/' + account + '/status/' + id
         const known = this.known(hash(url))
@@ -286,10 +287,13 @@ export class PublicXIndex {
           items.push(embeddedPost(response.data.toString('utf8'), source, account, id, published))
         } catch (e) {
           if (/HTTP 429\b/.test(String(e))) this.limited = true
+          if (e instanceof Error && /^(?:HTTP \d{3}|请求超时|数据接收中断|网络连接失败)/.test(e.message))
+            previewError = ' · ' + e.message
           if (!/HTTP 404\b/.test(String(e))) break
         }
       }
-      if (!items.length) throw Error(this.limited ? 'X 预览已限流' : 'X 未能核对公开索引中的原帖')
+      if (!items.length)
+        throw Error(this.limited ? 'X 预览已限流' : 'X 未能核对公开索引中的原帖' + previewError)
       return { items, indexed: true, partial: items.length < ids.length }
     } catch (e) {
       if (/HTTP 429\b/.test(String(e))) this.limited = true

@@ -294,6 +294,17 @@ test('timeout fallback respects opt-out, identity checks, access errors and cach
 })
 
 test('X rejects unrelated feeds and inconsistent identity, dates or status links', async () => {
+  await assert.rejects(
+    new PublicXIndex().read(
+      source,
+      async (url) => {
+        if (url === indexURL) return response(rss())
+        throw Error('数据接收中断')
+      },
+      now
+    ),
+    /未能核对.*数据接收中断/
+  )
   for (const bad of [
     rss().replace('/ @thsottiaux', '/ @other'),
     rss().replace('>@thsottiaux<', '>@other<'),

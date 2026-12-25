@@ -152,6 +152,24 @@ pub fn public_url(url: &Url) -> Result<()> {
     );
     Ok(())
 }
+// A reset before the response headers used to be reported as a certificate
+// failure. Only classify explicit transport interruptions as retryable.
+fn interrupted(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    use std::io::{Error, ErrorKind};
+    loop {
+        if let Some(io) = error.downcast_ref::<Error>() {
+            return matches!(
+                io.kind(),
+                ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe
+            );
+        }
+        match error.source() {
+            Some(cause) => error = cause,
+            None => return false,
+        }
+    }
+}
+
 pub async fn request(client: Client, p: Value) -> Result<Value> {
     let timeout = p["timeout"].as_u64().unwrap_or(15500).min(120000);
     tokio::time::timeout(Duration::from_millis(timeout), download(client, p))
@@ -181,6 +199,8 @@ async fn download(client: Client, p: Value) -> Result<Value> {
         let mut res = req.send().await.map_err(|e| {
             anyhow!(if e.is_timeout() {
                 "请求超时"
+            } else if x_destination(&url) && interrupted(&e) {
+                "数据接收中断"
             } else {
                 "网络连接失败，请检查网络或证书"
             })
@@ -257,6 +277,14 @@ pub fn picture(p: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_only_interrupted_transport() {
+        use std::io::{Error, ErrorKind};
+        assert!(interrupted(&Error::from(ErrorKind::ConnectionReset)));
+        assert!(interrupted(&Error::from(ErrorKind::ConnectionAborted)));
+        assert!(!interrupted(&Error::from(ErrorKind::PermissionDenied)));
+        assert!(!interrupted(&Error::from(ErrorKind::InvalidData)));
+    }
     #[test]
     fn windows_x_proxy_scope() {
         for host in ["x.com", "publish.x.com", "api.x.com", "shitter.privacy2026.st"] {
