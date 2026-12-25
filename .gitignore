@@ -4,6 +4,7 @@
 !/.gitattributes
 !/.prettierrc.json
 !/.githooks/
+!/.github/
 !/package.json
 !/package-lock.json
 !/tsconfig.json

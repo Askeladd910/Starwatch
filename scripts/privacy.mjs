@@ -18,6 +18,7 @@ import {
 } from './git-local.mjs'
 
 const approvedRoots = new Set([
+  '.github/workflows/windows-portable.yml',
   '.gitattributes',
   '.gitignore',
   '.prettierrc.json',

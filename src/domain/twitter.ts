@@ -166,6 +166,8 @@ function originalPost(
 const indexHost = 'shitter.privacy2026.st'
 const maxAge = 45 * DAY
 const indexTtl = 40 * 60000
+const interrupted = (e: unknown): e is Error =>
+  e instanceof Error && /^(?:请求超时|数据接收中断)$/.test(e.message)
 
 // A pooled connection may expire between refreshes. Retry one interrupted
 // read, but never retry HTTP errors, redirects, certificate or access errors.
@@ -174,7 +176,7 @@ async function readPublic(fetch: typeof request, url: string, timeout: number, c
   try {
     return await fetch(url, opts)
   } catch (e) {
-    if (!(e instanceof Error) || !/^(?:请求超时|数据接收中断)$/.test(e.message)) throw e
+    if (!interrupted(e)) throw e
     return fetch(url, { ...opts, timeout: Math.min(timeout, 8500), headers: { Connection: 'close' } })
   }
 }
@@ -247,11 +249,11 @@ export class PublicXIndex {
   private limited = false
   constructor(private known: (id: string) => Story | undefined = () => undefined) {}
 
-  async read(source: Source, fetch: typeof request, now: number): Promise<Timeline> {
+  async read(source: Source, fetch: typeof request, now: number, reason = 'X 主页无帖文'): Promise<Timeline> {
     const account = profile(source.url)
     const builtin = xIndex.get(source.id)
     if (!builtin || builtin.handle.toLowerCase() !== account || source.group !== 'twitter')
-      throw Error('X 主页需要 JavaScript，手动关注的账号不会发送到公开索引')
+      throw Error(reason + '，手动关注的账号不会发送到公开索引')
     if (source.xIndexAt && !source.error && now >= source.xIndexAt && now - source.xIndexAt < indexTtl)
       return { items: [], cached: true }
     try {
@@ -291,7 +293,7 @@ export class PublicXIndex {
       return { items, indexed: true, partial: items.length < ids.length }
     } catch (e) {
       if (/HTTP 429\b/.test(String(e))) this.limited = true
-      throw Error('X 主页无帖文，' + (e instanceof Error ? e.message : '公开索引不可用'))
+      throw Error(reason + '，' + (e instanceof Error ? e.message : '公开索引不可用'))
     }
   }
 }
@@ -303,10 +305,20 @@ export async function readTimeline(
   index?: PublicXIndex
 ): Promise<Timeline> {
   const account = profile(source.url)
-  const result = await readPublic(fetch, 'https://x.com/' + (xIndex.get(source.id)?.handle || account), 11000)
+  const builtin = xIndex.get(source.id)
+  let result
+  try {
+    result = await readPublic(fetch, 'https://x.com/' + (builtin?.handle || account), 11000)
+  } catch (e) {
+    // Only an exhausted transient read may use the optional public index.
+    // Never disclose custom handles or recover from access, TLS or rate-limit errors here.
+    if (!index || !interrupted(e) || builtin?.handle.toLowerCase() !== account || source.group !== 'twitter')
+      throw e
+    return index.read(source, fetch, now, 'X 主页' + e.message)
+  }
   const html = result.data.toString('utf8')
   if (!/<article\b/i.test(html) && /<title>\s*X\s*<\/title>/i.test(html) && /<script\b/i.test(html)) {
-    if (index) return index.read(source, fetch, now)
+    if (index) return index.read(source, fetch, now, 'X 主页需要 JavaScript')
     throw Error('X 主页需要 JavaScript，未返回公开原创帖文')
   }
   return { items: twitterPosts(html, source, now) }

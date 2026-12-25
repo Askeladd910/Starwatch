@@ -127,8 +127,12 @@ function ReplyOptions() {
             />
           </div>
           <small>
-            开关即时生效。X 主页只返回加载页时，向 shitter.privacy2026.st 查询内置账号的公开帖文编号，再从 X
-            读取预览。每次最多 5 条，索引缓存 40 分钟。手动添加的账号不使用此服务。
+            开关即时生效。X 主页仅返回加载页，或超时、中断重试后仍失败时，向 shitter.privacy2026.st
+            查询内置账号的公开帖文编号，再从 X 读取预览。每次最多 5 条，索引缓存 40
+            分钟。手动添加的账号不使用此服务。
+          </small>
+          <small>
+            X 同步在启动时读取 Windows 手动代理设置。更改代理后，请按 Ctrl + Q 完全退出再打开巡星。
           </small>
           <p>公开讨论会随同步检查近期帖文。本人答复单独列出，其他人的有用评论附在原帖下。</p>
           <label>
@@ -179,7 +183,12 @@ export function TwitterPanel({
   const priority = selected ? !!officialX(selected.id) : sources.some((s) => officialX(s.id))
   const label = (s: Source) => xIndex.get(s.id)?.name || s.name
   const success = selected ? selected.lastSuccess : Math.max(0, ...sources.map((s) => s.lastSuccess || 0))
-  const error = selected ? selected.error : failures.length ? failures.length + ' 个账号同步失败' : ''
+  const reasons = [...new Set(failures.map((s) => s.error))]
+  const error = selected
+    ? selected.error
+    : failures.length
+      ? failures.length + ' 个账号同步失败 · ' + (reasons.length === 1 ? reasons[0] : '选择账号查看原因')
+      : ''
   const indexed = selected ? [selected] : sources
   const viaIndex = indexed.filter((s) => s.xIndexAt && !s.error)
   const partial = viaIndex.some((s) => s.xPartial)
@@ -229,7 +238,7 @@ export function TwitterPanel({
             </div>
             <p role="status">
               {error ? (
-                <span className="twitter-error">
+                <span className="twitter-error" title={error}>
                   {error}
                   {success ? ' · 上次成功于' + ago(success, now) : ''}
                 </span>

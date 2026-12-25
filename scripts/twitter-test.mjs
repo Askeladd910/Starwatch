@@ -235,6 +235,64 @@ test('no public index for disabled fallback, custom handles, login pages, access
   }
 })
 
+test('interrupted built-in timelines retry once and then use verified previews', async () => {
+  for (const reason of ['请求超时', '数据接收中断']) {
+    const calls = []
+    const result = await readTimeline(
+      source,
+      async (url, opts) => {
+        calls.push(url)
+        assert.equal(opts.redirects, 0)
+        if (url === source.url) throw Error(reason)
+        return response(url === indexURL ? rss() : embed())
+      },
+      now,
+      new PublicXIndex()
+    )
+    assert.deepEqual(calls, [
+      source.url,
+      source.url,
+      indexURL,
+      'https://publish.x.com/oembed?omit_script=true&url=' + encodeURIComponent(embed().url)
+    ])
+    assert.equal(result.indexed, true)
+    assert.equal(result.items[0].summary, 'Verified & public\nnew line')
+  }
+})
+
+test('timeout fallback respects opt-out, identity checks, access errors and cached data', async () => {
+  for (const [account, index, reason, attempts] of [
+    [source, undefined, '请求超时', 2],
+    [{ ...source, id: 'x-user', url: 'https://x.com/user' }, new PublicXIndex(), '请求超时', 2],
+    [{ ...source, url: 'https://x.com/user' }, new PublicXIndex(), '请求超时', 2],
+    [source, new PublicXIndex(), '网络连接失败，请检查网络或证书', 1],
+    [source, new PublicXIndex(), '重定向被拒绝', 1]
+  ]) {
+    const calls = []
+    await assert.rejects(
+      readTimeline(
+        account,
+        async (url) => {
+          calls.push(url)
+          throw Error(reason)
+        },
+        now,
+        index
+      ),
+      new RegExp(reason)
+    )
+    assert.equal(calls.length, attempts)
+    assert.ok(calls.every((url) => url.startsWith('https://x.com/')))
+  }
+  const fail = async (url) => {
+    throw Error(url === source.url ? '请求超时' : 'HTTP 429')
+  }
+  const index = new PublicXIndex()
+  assert.ok((await readTimeline({ ...source, xIndexAt: now - 1000 }, fail, now, index)).cached)
+  await assert.rejects(readTimeline(source, fail, now, index), /主页请求超时.*429/)
+  await assert.rejects(readTimeline(source, fail, now, index), /暂停本轮补查/)
+})
+
 test('X rejects unrelated feeds and inconsistent identity, dates or status links', async () => {
   for (const bad of [
     rss().replace('/ @thsottiaux', '/ @other'),

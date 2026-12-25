@@ -19,6 +19,7 @@ uuid = { version = "1", features = ["v4"] }
 url = "2"
 encoding_rs = "0.8"
 httpdate = "1"
+winreg = "0.55"
 unicode-segmentation = "1"
 image = { version = "0.25", default-features=false, features=["jpeg","webp","gif","png"] }
 tempfile = "3"

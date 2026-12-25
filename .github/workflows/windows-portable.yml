@@ -1,0 +1,31 @@
+name: Windows portable
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: npm run test:twitter
+      - run: npm run model:prepare
+      - run: npm run fonts:prepare
+      - run: npm run build
+      - run: cargo test --release --locked -p starwatch-engine net::tests
+      - run: node scripts/native.mjs build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starwatch-X-Windows-x64
+          path: |
+            release/巡星Starwatch.exe
+            release/巡星Starwatch.sha256
+          if-no-files-found: error
+          retention-days: 14

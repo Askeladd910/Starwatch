@@ -45,15 +45,85 @@ impl Resolve for Public {
         })
     }
 }
+// Only these fixed HTTPS destinations use the Windows proxy. In particular,
+// arbitrary feed URLs and redirects must still go through Public above.
+fn x_destination(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && matches!(
+            url.domain(),
+            Some("x.com" | "api.x.com" | "publish.x.com" | "shitter.privacy2026.st")
+        )
+}
+
+fn https_proxy(server: &str) -> Option<Url> {
+    let value = if server.contains('=') {
+        server.split(';').find_map(|entry| {
+            let (key, value) = entry.split_once('=')?;
+            key.trim().eq_ignore_ascii_case("https").then_some(value)
+        })?
+    } else {
+        server
+    };
+    let value = value.trim();
+    let mut proxy = if value.contains("://") {
+        Url::parse(value).ok()?
+    } else {
+        Url::parse(&format!("http://{value}")).ok()?
+    };
+    if !matches!(proxy.scheme(), "http" | "https")
+        || !proxy.has_host()
+        || !proxy.username().is_empty()
+        || proxy.password().is_some()
+        || proxy.path() != "/"
+        || proxy.query().is_some()
+        || proxy.fragment().is_some()
+    {
+        return None;
+    }
+    // The public target resolver deliberately rejects loopback hostnames.
+    if proxy.domain() == Some("localhost") {
+        proxy.set_host(Some("127.0.0.1")).ok()?;
+    }
+    Some(proxy)
+}
+
+fn windows_x_proxy() -> Option<reqwest::Proxy> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let settings = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+        .ok()?;
+    if settings.get_value::<u32, _>("ProxyEnable").ok()? != 1 {
+        return None;
+    }
+    let server: String = settings.get_value("ProxyServer").ok()?;
+    let proxy = https_proxy(&server)?;
+    let exceptions: String = settings.get_value("ProxyOverride").unwrap_or_default();
+    let bypass = exceptions
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<local>"))
+        .map(|s| s.strip_prefix("*.").unwrap_or(s))
+        .collect::<Vec<_>>()
+        .join(",");
+    Some(
+        reqwest::Proxy::custom(move |url| x_destination(url).then(|| proxy.clone()))
+            .no_proxy(reqwest::NoProxy::from_string(&bypass)),
+    )
+}
+
 pub fn client() -> Result<Client> {
-    Ok(Client::builder()
+    let mut builder = Client::builder()
         .https_only(true)
         .no_proxy()
         .dns_resolver(Arc::new(Public))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("Starwatch/3.0 (RSS Reader; Windows)")
-        .pool_idle_timeout(Duration::from_secs(55))
-        .build()?)
+        .pool_idle_timeout(Duration::from_secs(55));
+    if let Some(proxy) = windows_x_proxy() {
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build()?)
 }
 pub fn public_url(url: &Url) -> Result<()> {
     let host = url.domain().unwrap_or("").trim_end_matches('.');
@@ -187,6 +257,27 @@ pub fn picture(p: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_x_proxy_scope() {
+        for host in ["x.com", "publish.x.com", "api.x.com", "shitter.privacy2026.st"] {
+            assert!(x_destination(&Url::parse(&format!("https://{host}/")).unwrap()));
+        }
+        for url in [
+            "http://x.com", "https://x.com:444", "https://x.com.example.org",
+            "https://example.org/?x.com", "https://example.org", "https://127.0.0.1",
+        ] {
+            assert!(!x_destination(&Url::parse(url).unwrap()));
+        }
+        let expected = Url::parse("http://127.0.0.1:7890/").unwrap();
+        for value in [
+            "127.0.0.1:7890", "http://localhost:7890", "http=host:80; HTTPS=127.0.0.1:7890",
+        ] {
+            assert_eq!(https_proxy(value).as_ref(), Some(&expected));
+        }
+        for value in ["", "http=host:80", "socks=host:1080", "user:pass@host:80", "host:99999"] {
+            assert!(https_proxy(value).is_none());
+        }
+    }
     #[test]
     fn private_destinations() {
         for invalid in [
